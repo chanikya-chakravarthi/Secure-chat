@@ -1,0 +1,319 @@
+================================================================================
+ SecureChat v2 - ALGORITHMS AND CONCEPTS EXPLAINED
+================================================================================
+This file explains, in plain language, every cryptographic algorithm and
+security concept used in this project, what it is for, and where in the code
+it is used. Read this alongside README.md (how to run things) and REPORT.md
+(the project write-up).
+
+
+--------------------------------------------------------------------------------
+1. Ed25519 - DIGITAL SIGNATURES (identity)
+--------------------------------------------------------------------------------
+What it is:
+    An elliptic-curve digital signature algorithm (EdDSA using Curve25519).
+    A private key signs a message; the matching public key verifies the
+    signature. Nobody without the private key can produce a valid signature,
+    and anyone with the public key can check one.
+
+Why it is used here:
+    - The Certificate Authority (CA) uses Ed25519 to SIGN certificates.
+    - Each user's long-term IDENTITY key is Ed25519. It is used ONLY to sign
+      things (never to encrypt), which is exactly what a signing key should
+      be used for.
+    - During the handshake, both sides sign a hash of the whole handshake
+      ("the transcript") with their identity key, to PROVE who they are.
+
+Where in the code:
+    common.py      -> make_cert(), verify_cert(), Identity-related helpers
+    ca.py          -> the CA's own Ed25519 key pair
+    client.py      -> self.id_key.sign(...) in the handshake
+
+Key property: a signature cannot be forged without the private key, and it
+cannot be reused for a different message (changing even 1 byte makes the
+signature invalid).
+
+
+--------------------------------------------------------------------------------
+2. X25519 - DIFFIE-HELLMAN KEY EXCHANGE (secrecy)
+--------------------------------------------------------------------------------
+What it is:
+    An elliptic-curve Diffie-Hellman (ECDH) algorithm. Two people each
+    generate a private/public key pair. If Alice combines her private key
+    with Bob's public key, and Bob combines his private key with Alice's
+    public key, they both arrive at the SAME secret number - without ever
+    sending that secret over the network. An eavesdropper who sees both
+    public keys cannot (with current computers) work out the shared secret.
+
+Why it is used here:
+    - Every session, BOTH sides generate a brand-new, one-time-use X25519
+      key pair, called the EPHEMERAL key.
+    - The shared secret computed from these ephemeral keys is what the
+      AES encryption keys are built from.
+    - Because these keys are deleted right after the handshake, this is
+      the source of FORWARD SECRECY (see section 8).
+
+Where in the code:
+    common.py      -> new_ephemeral(), derive_session_keys()
+    client.py      -> eph = new_ephemeral() in start_handshake() / on_hello()
+
+Key property: X25519 keys are used for secrecy (key agreement), NEVER for
+signing. This project deliberately keeps signing keys (Ed25519) and
+key-exchange keys (X25519) completely separate, which is standard good
+practice (mixing the two roles has caused real vulnerabilities before).
+
+
+--------------------------------------------------------------------------------
+3. SHA-256 - CRYPTOGRAPHIC HASH FUNCTION
+--------------------------------------------------------------------------------
+What it is:
+    A one-way function that turns any amount of data into a fixed 256-bit
+    (32-byte) fingerprint. Changing even one bit of the input completely
+    changes the output, and it is computationally infeasible to find two
+    different inputs that hash to the same output.
+
+Why it is used here:
+    - TRANSCRIPT HASH: every field exchanged during the handshake (names,
+      certificates, ephemeral keys, nonces, timestamps) is combined into
+      one SHA-256 hash. Both sides sign THIS hash, so changing any single
+      field invalidates every signature that follows.
+    - FINGERPRINTS: a user's "safety number" shown with /fp is a SHA-256
+      hash of their identity public key, shortened and grouped for easy
+      reading/comparison.
+    - Used inside HKDF (below) as the underlying hash algorithm.
+
+Where in the code:
+    common.py      -> transcript_hash(), fingerprint()
+
+
+--------------------------------------------------------------------------------
+4. HKDF - HMAC-BASED KEY DERIVATION FUNCTION (RFC 5869)
+--------------------------------------------------------------------------------
+What it is:
+    A standard way to turn one piece of secret-but-not-perfectly-random-
+    looking data (like a Diffie-Hellman shared secret) into one or more
+    clean, independent, fixed-length encryption keys.
+
+Why it is used here:
+    - The raw X25519 shared secret is NOT used directly as an AES key.
+      It is passed through HKDF, which outputs 96 bytes, split into THREE
+      32-byte keys:
+        1. key for Alice-to-Bob messages (or initiator->responder)
+        2. key for Bob-to-Alice messages (or responder->initiator)
+        3. a "key confirmation" key, used only to prove both sides
+           derived the same keys (see FINISHED message, section 7)
+    - The TRANSCRIPT HASH (section 3) is used as HKDF's "salt". This binds
+      the derived keys to this EXACT handshake - if even one field had been
+      different, completely different keys would come out, which is part
+      of why tampering is detected.
+
+Where in the code:
+    common.py      -> derive_session_keys()
+
+
+--------------------------------------------------------------------------------
+5. AES-256-GCM - AUTHENTICATED ENCRYPTION (confidentiality + integrity)
+--------------------------------------------------------------------------------
+What it is:
+    AES (Advanced Encryption Standard) with a 256-bit key, run in GCM
+    (Galois/Counter Mode). GCM is an AEAD cipher - Authenticated Encryption
+    with Associated Data. It does two things at once:
+      1. ENCRYPTS the message so nobody can read it without the key.
+      2. AUTHENTICATES it: it produces a 128-bit "tag" that proves the
+         ciphertext (and any associated data) has not been changed by even
+         a single bit. If anything changes, decryption FAILS LOUDLY instead
+         of silently producing garbage.
+
+Why it is used here:
+    - Every chat message is encrypted with AES-256-GCM using a FRESH random
+      96-bit (12-byte) nonce (never reused with the same key).
+    - The ASSOCIATED DATA (AAD) is [session id, sender, recipient, counter].
+      This data is NOT encrypted (it has to be readable to route the
+      message) but it IS authenticated - changing the sender's name, the
+      recipient, or the message counter breaks the tag, just like changing
+      the ciphertext itself does.
+    - This is exactly what makes the "tamper" and "counter" attacks in
+      mitm_proxy.py get caught: ANY single-bit change anywhere in the
+      protected data makes decryption raise InvalidTag, which the client
+      catches and reports as "TAMPERING DETECTED".
+
+Where in the code:
+    common.py      -> encrypt(), decrypt(), make_aad()
+    client.py      -> on_msg() catches InvalidTag
+
+
+--------------------------------------------------------------------------------
+6. HMAC-SHA256 - KEY CONFIRMATION ("Finished" message)
+--------------------------------------------------------------------------------
+What it is:
+    A Hash-based Message Authentication Code: it combines a secret key with
+    a message to produce a tag that proves "whoever made this tag knows the
+    secret key".
+
+Why it is used here:
+    - After computing session keys, the INITIATOR sends a FINISH message
+      containing HMAC(key_confirmation_key, "finished" + transcript_hash).
+    - The RESPONDER computes the same HMAC with ITS OWN key_confirmation_key
+      and checks it matches (using hmac.compare_digest, a timing-safe
+      comparison).
+    - If both sides really derived the same keys from the same Diffie-
+      Hellman exchange, the HMACs will match. If a key was swapped
+      somewhere, the HMACs will NOT match, and this is reported as a
+      handshake attack ("key confirmation failed").
+
+Where in the code:
+    common.py      -> finished_mac()
+    client.py      -> on_finish() checks hmac.compare_digest(...)
+
+
+--------------------------------------------------------------------------------
+7. THE HANDSHAKE PROTOCOL (how it all fits together)
+--------------------------------------------------------------------------------
+Modelled on TLS 1.3 and the Signal protocol's ideas. Three messages:
+
+  Alice (initiator)                                    Bob (responder)
+    1. generate ephemeral key, random nonce
+    2. send HELLO: {certificate, ephemeral public key, nonce, timestamp}
+                                     ------------------------------------>
+                                                check: certificate signed
+                                                by trusted CA? right name?
+                                                nonce never seen before?
+                                                timestamp fresh (<60s)?
+                                                generate OWN ephemeral key
+    3.                               <-----------------------------------
+       receive REPLY: {certificate, ephemeral public key, nonce, timestamp,
+                        SIGNATURE over the hash of HELLO+REPLY}
+    4. check: certificate signed by trusted CA? right name?
+       check: signature over the transcript hash valid?
+       compute session keys (HKDF of the X25519 shared secret)
+    5. send FINISH: {signature over transcript, HMAC key-confirmation}
+                                     ------------------------------------>
+                                                check: signature valid?
+                                                check: HMAC matches?
+                                                compute session keys (same
+                                                math, same result)
+    6. both sides now share two AES keys (one per direction) and have
+       PROVED to each other (via certificates + signatures) who they are.
+    7. both sides DELETE their ephemeral private keys. (forward secrecy)
+
+Every message from here on is AES-256-GCM encrypted using those keys.
+
+Why each check matters:
+    - Certificate check -> stops someone using THEIR OWN key and claiming
+      a name that isn't theirs ("impersonate" attack).
+    - Nonce + timestamp check -> stops someone replaying an old, previously
+      valid handshake ("replayhs" attack).
+    - Transcript signature check -> stops someone changing ANY field in
+      transit, e.g. swapping the ephemeral key ("swapkey" attack), because
+      the signature covers the WHOLE handshake, not just one field.
+    - Key confirmation (HMAC) -> extra proof both sides really hold the
+      same keys before any real data is sent.
+
+
+--------------------------------------------------------------------------------
+8. FORWARD SECRECY
+--------------------------------------------------------------------------------
+What it means:
+    If an attacker records all of today's encrypted traffic, and steals a
+    user's LONG-TERM identity key months later, they should STILL NOT be
+    able to decrypt today's recorded conversation.
+
+How this project achieves it:
+    - The AES session keys are derived ONLY from the EPHEMERAL X25519 keys,
+      never directly from the long-term Ed25519 identity keys.
+    - The identity key's only job is to SIGN the ephemeral key during the
+      handshake (to prove who sent it) - it never takes part in the
+      Diffie-Hellman math itself.
+    - The ephemeral private keys are deleted from memory immediately after
+      the handshake completes.
+    - Because of this, even if an attacker later steals a user's identity
+      key, there is no ephemeral key left anywhere to redo the Diffie-
+      Hellman computation, so old sessions cannot be reconstructed.
+
+Where this is demonstrated:
+    attacker_decrypt.py simulates exactly this: it takes a stolen identity
+    key (certs/bob.key) and a full packet capture, and tries every
+    reasonable way to turn that stolen key into a decryption key. It fails
+    for every past session. With --compare, it also shows the SAME attack
+    succeeding against a simpler design that does NOT have forward secrecy
+    (where keys came directly from long-term keys).
+
+
+--------------------------------------------------------------------------------
+9. CERTIFICATES AND THE TRUST ANCHOR (Certificate Authority)
+--------------------------------------------------------------------------------
+The problem a certificate solves:
+    A public key is just random-looking bytes. Nothing about it says
+    "this belongs to Bob." Anyone can generate their own key pair and
+    CLAIM it belongs to Bob.
+
+The solution:
+    A trusted third party (the Certificate Authority, "CA") signs a
+    statement: {subject: "bob", public_key: <bob's key>, valid dates}.
+    Every client is given the CA's PUBLIC key in advance (ca/ca.pub) and
+    trusts it completely. Since nobody but the CA has the CA's PRIVATE key
+    (ca/ca.key), nobody else can produce a certificate the clients will
+    accept for a name that isn't really tied to that key.
+
+Where in the code:
+    ca.py          -> the whole Certificate Authority: init / issue / show
+    common.py      -> make_cert(), verify_cert()
+
+Important: this is also the single POINT OF FAILURE in the whole system.
+If ca/ca.key leaks, an attacker can create a certificate for ANY name,
+including fake ones for Alice and Bob, and that's exactly what the
+"fullmitm --stolen-ca" demo shows. In real systems, the CA's private key is
+kept offline, in a hardware security module, specifically because this
+one secret is what every other guarantee in the system depends on.
+
+
+--------------------------------------------------------------------------------
+10. REPLAY PROTECTION
+--------------------------------------------------------------------------------
+Two separate mechanisms, for two separate things:
+
+  a) HANDSHAKE replay: every HELLO carries a random 16-byte nonce and a
+     timestamp. The responder remembers every nonce it has seen and
+     rejects a repeat; it also rejects anything older than 60 seconds.
+     This stops an attacker from recording a valid handshake and replaying
+     it later to open a "new" session that isn't really new.
+
+  b) MESSAGE replay: every encrypted chat message carries an increasing
+     counter, authenticated as part of the AES-GCM associated data. The
+     receiver remembers the highest counter seen per session and rejects
+     anything that isn't strictly higher. This stops an attacker from
+     recording one real message and resending it to make it appear twice.
+
+Where in the code:
+    client.py      -> self.seen_nonces (handshake), s["recv_ctr"] (messages)
+
+
+--------------------------------------------------------------------------------
+11. WHY A "FULL MITM" IS POSSIBLE IN THEORY BUT NOT IN PRACTICE
+--------------------------------------------------------------------------------
+A man-in-the-middle who can run TWO separate handshakes (one pretending to
+be Bob towards Alice, one pretending to be Alice towards Bob) can decrypt
+and re-encrypt every message in real time - IF both forged certificates
+pass each victim's certificate check. Since that check is "was this signed
+by the CA key I trust", the forged certificates only pass if the attacker
+has that exact CA private key. Without it, EVERY SINGLE handshake attempt
+is rejected at the first certificate check, no matter how many times it's
+tried, because the signing math cannot be faked without the key. This is
+demonstrated by mitm_proxy.py's `fullmitm` command with and without the
+`--stolen-ca` flag.
+
+
+--------------------------------------------------------------------------------
+QUICK REFERENCE TABLE
+--------------------------------------------------------------------------------
+Algorithm        | Type                | Used for                  | Key size
+-----------------|---------------------|---------------------------|----------
+Ed25519          | Digital signature   | Identity, CA, handshake   | 256-bit
+X25519           | Key exchange (ECDH) | Session key agreement     | 256-bit
+SHA-256          | Hash function       | Transcript hash, fp, HKDF | 256-bit
+HKDF             | Key derivation      | Shared secret -> AES keys | 96 bytes out
+AES-256-GCM      | AEAD cipher         | Message encryption        | 256-bit key,
+                 |                     |                           | 96-bit nonce,
+                 |                     |                           | 128-bit tag
+HMAC-SHA256      | MAC                 | Handshake key confirmation| 256-bit
+================================================================================
