@@ -202,7 +202,7 @@ identity keys (`certs/*.key`), and the capture files — only public material
 and source code gets pushed. **Never commit `ca/ca.key`** — it's the one
 secret the whole system's security depends on (see `info.txt`, section 9).
 
-## Limitations (good to mention in a viva)
+## Limitations 
 
 - **Stolen identity key:** it can't decrypt the past (forward secrecy), but it *can* impersonate that user in
   future handshakes until revoked. Real systems use certificate revocation (CRL/OCSP) or short-lived
