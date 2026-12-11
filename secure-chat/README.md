@@ -186,21 +186,7 @@ python attacker_decrypt.py --stolen-key certs/bob.key --compare
 | `requirements.txt` | Python dependencies |
 | `LICENSE` | MIT license |
 
-## Pushing this to GitHub
 
-```bash
-cd secure-chat
-git init
-git add .
-git commit -m "SecureChat v2: authenticated handshake, forward secrecy, attack demos"
-git branch -M main
-git remote add origin https://github.com/<your-username>/<your-repo>.git
-git push -u origin main
-```
-`.gitignore` already excludes the CA's private key (`ca/ca.key`), everyone's
-identity keys (`certs/*.key`), and the capture files — only public material
-and source code gets pushed. **Never commit `ca/ca.key`** — it's the one
-secret the whole system's security depends on (see `info.txt`, section 9).
 
 ## Limitations 
 
