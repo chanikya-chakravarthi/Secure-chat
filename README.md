@@ -529,12 +529,6 @@ Interested in applied cryptography, network security, ethical hacking and secure
 
 GitHub: [chanikya-chakravarthi](https://github.com/chanikya-chakravarthi)
 
----
 
-## 📜 License
-
-This project is licensed under the MIT License. See [LICENSE](LICENSE) for details.
-
----
 
 **SecureChat – Demonstrating how cryptography, authentication and attack detection work together to protect digital communication.**
