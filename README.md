@@ -1,205 +1,540 @@
-# Secure-chat
-End-to-end encrypted chat in Python with a CA-signed handshake, forward secrecy, and an active attacker proxy that detects key swapping, impersonation, replay, and message tampering in real time — plus a demo showing full MITM only succeeds if the CA's private key is stolen.
-# SecureChat v2: Authenticated Handshake, Forward Secrecy and Attack Detection
+# 🔐 SecureChat
+### An End-to-End Encrypted Communication System with Certificate-Based Authentication, Forward Secrecy & Active Attack Detection
 
-> **New here?** `info.txt` explains every algorithm in plain language,
-> `COMMANDS.md` documents every attacker-proxy command, and `REPORT.md` is
-> the full project write-up (useful for submission). `scripts/` has
-> ready-to-run setup and launch scripts.
+![Python](https://img.shields.io/badge/Python-3.x-blue?logo=python)
+![Cryptography](https://img.shields.io/badge/Cryptography-AES--GCM%20%7C%20X25519-green)
+![Security](https://img.shields.io/badge/Focus-Network%20Security-red)
+![License](https://img.shields.io/badge/License-MIT-yellow)
 
-A Python client/server chat that works like modern secure messaging (TLS 1.3 / Signal ideas):
+**SecureChat** is a Python-based secure communication system designed to demonstrate how modern cryptographic protocols protect communication against network attackers.
 
-- A **Certificate Authority** proves who each user really is.
-- A **signed handshake** runs before any chat starts.
-- **Ephemeral keys** for every session give **forward secrecy**.
-- **AES-256-GCM** encrypts every message and detects any change to it.
-- An **attacker proxy** captures all traffic (like Wireshark) and actively attacks it. Every attack is detected.
+The project implements certificate-based identity verification, authenticated key exchange, forward secrecy, encrypted messaging, and active attack simulations.
 
-## Files
+Unlike a basic encrypted chat application, SecureChat includes an attacker proxy that intercepts, modifies, forges, and replays network traffic to evaluate the security of the communication protocol.
 
-| File | Role |
+---
+
+## 📌 Table of Contents
+
+- [Project Overview](#-project-overview)
+- [Problem Statement](#-problem-statement)
+- [Key Features](#-key-features)
+- [System Architecture](#-system-architecture)
+- [Cryptographic Algorithms](#-cryptographic-algorithms)
+- [Secure Communication Workflow](#-secure-communication-workflow)
+- [Attack Simulations](#-attack-simulations)
+- [Forward Secrecy Demonstration](#-forward-secrecy-demonstration)
+- [Technology Stack](#-technology-stack)
+- [Project Structure](#-project-structure)
+- [Installation](#-installation)
+- [Running the Application](#-running-the-application)
+- [Testing with Wireshark](#-testing-with-wireshark)
+- [Limitations](#-limitations)
+- [Future Improvements](#-future-improvements)
+- [References](#-references)
+
+---
+
+## 🎯 Project Overview
+
+Traditional network communication can expose sensitive information when an attacker intercepts traffic between communicating parties.
+
+SecureChat addresses this problem by implementing a cryptographic communication protocol in which:
+
+- Users establish trusted identities through a Certificate Authority (CA).
+- Clients authenticate each other before establishing a secure session.
+- Ephemeral key exchange generates independent session secrets.
+- Messages are encrypted using authenticated encryption.
+- Network attacks are simulated and evaluated through an attacker proxy.
+
+The project is inspired by security concepts used in TLS 1.3 and modern secure messaging protocols.
+
+**Primary objective:** Understand and demonstrate how cryptographic mechanisms work together to establish secure communication and defend against active network attacks.
+
+## ⚠️ Problem Statement
+
+When two users communicate over an untrusted network, an attacker positioned between them may attempt to:
+
+- Capture sensitive messages.
+- Impersonate a legitimate user.
+- Modify messages during transmission.
+- Replay previously captured messages.
+- Substitute cryptographic keys during a handshake.
+- Establish a Man-in-the-Middle (MITM) connection.
+
+Simply encrypting messages is not sufficient to address all these threats.
+
+A secure communication system must also verify identities, authenticate exchanged data, establish fresh session keys, and detect replay attempts.
+
+SecureChat demonstrates these security requirements through an implemented client-server communication environment and controlled attack simulations.
+
+---
+
+## ✨ Key Features
+
+| Feature | Description |
 |---|---|
-| `ca.py` | Certificate Authority: creates the CA key and issues user certificates |
-| `common.py` | All crypto: certificates, transcript hash, X25519, HKDF, AES-GCM, Ed25519 |
-| `server.py` | Relay server. Forwards packets, holds **no keys** |
-| `client.py` | Chat client. Runs the handshake, encrypts, detects attacks |
-| `mitm_proxy.py` | The **attacker**. Captures everything and modifies/forges/replays packets |
-| `attacker_decrypt.py` | "Stolen key" test. Tries to decrypt recorded traffic with a stolen key |
+| Certificate Authority | Issues signed identity certificates to users |
+| Mutual authentication | Verifies communicating identities through certificates and signatures |
+| Secure key exchange | Uses ephemeral X25519 key pairs |
+| Forward secrecy | Protects previously recorded sessions against later identity-key compromise |
+| Key derivation | Derives independent session keys using HKDF |
+| Message encryption | AES-256-GCM authenticated encryption |
+| Digital signatures | Ed25519-based handshake authentication |
+| Replay protection | Detects repeated handshakes and messages |
+| Message integrity | Detects unauthorized message modification |
+| Attacker proxy | Intercepts and manipulates network traffic |
+| MITM demonstration | Demonstrates the consequences of a compromised CA private key |
 
-## Keys
+---
 
-| Key | Type | Lifetime | Purpose |
-|---|---|---|---|
-| CA key | Ed25519 | Long-term, kept secret by the CA | Signs certificates (`ca/ca.key`) |
-| CA public key | Ed25519 | Given to every client | **Trust anchor** (`ca/ca.pub`) |
-| Identity key | Ed25519 | Long-term | **Signing only**, proves "I am alice" (`certs/alice.key`) |
-| Certificate | JSON + CA signature | 365 days | "This identity key belongs to alice" (`certs/alice.cert`) |
-| Ephemeral key | X25519 | **One session, then deleted** | Diffie-Hellman, which produces the session keys |
-| Session keys | AES-256 | One session | Encrypt messages (one key per direction) |
+## 🏗️ System Architecture
 
-## The handshake
+SecureChat contains four main components:
 
+1. **Certificate Authority (CA):** Establishes trusted user identities and issues certificates.
+2. **Clients (Alice and Bob):** Perform authentication, key exchange, encryption and decryption.
+3. **Relay Server:** Forwards communication packets without accessing plaintext or session keys.
+4. **Attacker Proxy:** Intercepts network traffic and performs controlled attack simulations.
+
+### Architecture Diagram
+
+```mermaid
+flowchart LR
+    CA["Certificate Authority"]
+
+    A["Alice Client"]
+    B["Bob Client"]
+
+    P["Attacker Proxy"]
+    S["Relay Server"]
+
+    CA -->|"Signed certificates"| A
+    CA -->|"Signed certificates"| B
+
+    A <-->|"TCP Traffic"| P
+    P <-->|"TCP Traffic"| S
+    S <-->|"TCP Traffic"| B
+
+    P -.->|"Capture / Modify / Replay"| P
 ```
-Alice (initiator)                                         Bob (responder)
- | new ephemeral key eA, random nonce nA                   |
- |--- HELLO: cert_A, eA_pub, nA, time ------------------->|  1. cert_A signed by CA? name = alice? in date?
- |                                                         |  2. nonce never seen + time fresh? (anti-replay)
- |                                                         |  new ephemeral key eB, nonce nB
- |<-- REPLY: cert_B, eB_pub, nB, time,                     |
- |           Sign_B( hash of the whole handshake ) --------|
- | 3. cert_B signed by CA? name = bob?                     |
- | 4. Bob's signature over the transcript valid?           |
- |--- FINISH: Sign_A(transcript), HMAC(k_confirm) ------->|  5. Alice's signature + key confirmation valid?
- |                                                         |
- |   session keys = HKDF( X25519(eA, eB), salt = transcript hash )
- |   eA / eB private keys DELETED  ->  forward secrecy
- |================ AES-256-GCM encrypted chat ==============|
-```
 
-- **Transcript hash** = SHA-256 of every handshake field (names, certificates, ephemeral keys, nonces, times).
-  Both sides sign it, so changing *anything* breaks the signature.
-- **Identity** = certificate (the CA vouches for the name→key link) **plus** a fresh signature
-  (proves the person holds the private key *right now*).
+The relay server forwards packets between users but does not possess their private identity keys or session keys.
 
-## What the attacker can do, and what happens
+The attacker proxy is positioned between clients and the relay server to simulate an on-path network attacker.
 
-| Attack (proxy command) | What the attacker does | Result |
+---
+
+## 🔑 Cryptographic Algorithms
+
+SecureChat combines asymmetric cryptography, key derivation, digital signatures and symmetric encryption.
+
+| Algorithm | Purpose | Implementation |
 |---|---|---|
-| *(always on)* passive capture | Records certificates, ephemeral keys, nonces, signatures and ciphertexts to `capture/capture.jsonl` | All public data, **can't decrypt** |
-| `swapkey` | Replaces an ephemeral key with its own | **Detected**: transcript signature invalid |
-| `impersonate` | Pretends to be Bob: forged cert with the same name and issuer, own keys, **valid** signature | **Detected**: certificate not signed by the trusted CA |
-| `replayhs` | Re-sends an old captured HELLO | **Detected**: nonce already used / stale |
-| `tamper` | Flips a bit in a message | **Detected**: AES-GCM tag fails |
-| `counter` | Changes a message header | **Detected**: AES-GCM tag fails (header is authenticated) |
-| `replay` | Re-sends an already-delivered message | **Detected**: counter already received |
-| Steals `bob.key` later (`attacker_decrypt.py`) | Tries to decrypt all recorded sessions | **0 messages decrypted**: forward secrecy |
-| Steals the **CA's** key (`fullmitm` + `--stolen-ca`) | Runs two forged handshakes and bridges them | **Succeeds**: live decryption, both sides show ✔. This is why the CA key must stay offline |
+| Ed25519 | Digital signatures and identity authentication | `cryptography` |
+| X25519 | Ephemeral key exchange | `cryptography` |
+| HKDF-SHA256 | Session key derivation | `cryptography` |
+| AES-256-GCM | Message encryption and authentication | `cryptography` |
+| HMAC-SHA256 | Session key confirmation | `cryptography` |
+| SHA-256 | Handshake transcript hashing | `cryptography` |
 
-## Full MITM: decrypting live (only when the CA key is "stolen")
+### Why These Algorithms?
 
-`mitm_proxy.py` can also run a **complete** man-in-the-middle: it opens two
-*separate* forged handshakes, one pretending to be Bob (to Alice) and one
-pretending to be Alice (to Bob), and bridges them. Once both are established
-it decrypts every message, prints it, can edit it, and re-encrypts it for
-the real recipient — neither side sees an error.
+**Ed25519 – Digital Signatures**
 
-This only works if the proxy can produce a certificate the **real** CA key
-would have signed. That's the whole point of the demo: a full MITM isn't a
-crypto weakness, it's what happens if the trust anchor (the CA's private
-key) leaks.
+Used to sign and verify handshake transcripts. It ensures that handshake information has not been modified and that the signer possesses the corresponding identity private key.
+
+**X25519 – Key Exchange**
+
+Allows two clients to independently derive a shared secret using ephemeral key pairs without transmitting the secret over the network.
+
+**HKDF-SHA256 – Key Derivation**
+
+Transforms the shared secret into independent cryptographic session keys.
+
+**AES-256-GCM – Authenticated Encryption**
+
+Provides confidentiality and integrity protection for transmitted messages.
+
+**HMAC-SHA256 – Key Confirmation**
+
+Allows communicating parties to verify that they derived the same session key.
+
+**SHA-256 – Transcript Hashing**
+
+Creates a hash of the handshake information, binding important handshake fields together.
+
+---
+
+## 🔄 Secure Communication Workflow
+
+SecureChat establishes a secure session before allowing encrypted communication.
+
+### Step 1: Identity Registration
+
+The Certificate Authority generates its signing key pair and issues certificates for Alice and Bob.
+
+Each certificate binds a username to its Ed25519 public identity key.
+
+### Step 2: Initial Handshake
+
+Alice initiates communication with Bob by sending a HELLO message containing:
+
+- Alice's certificate.
+- Ephemeral X25519 public key.
+- Random nonce.
+- Timestamp.
+
+Bob verifies Alice's certificate and checks handshake freshness.
+
+### Step 3: Mutual Authentication
+
+Bob generates his ephemeral X25519 key pair and sends a signed handshake response.
+
+Alice verifies Bob's certificate and Ed25519 signature.
+
+Alice then sends a signed FINISH message with key confirmation.
+
+Bob verifies the signature and key confirmation.
+
+### Step 4: Session Key Generation
+
+Both clients independently calculate the X25519 shared secret.
+
+HKDF-SHA256 derives three independent 256-bit keys using the handshake transcript hash.
+
+The ephemeral private keys are discarded after the handshake.
+
+### Step 5: Encrypted Communication
+
+Once the handshake succeeds:
+
+- Messages are encrypted using AES-256-GCM.
+- Authentication tags protect message integrity.
+- Message counters help prevent replay attacks.
+- The relay server forwards encrypted packets.
+
+**Result:** Alice and Bob communicate through an authenticated encrypted session without exposing plaintext to the relay server.
+
+---
+
+## 🛡️ Attack Simulations
+
+One of the main features of SecureChat is its attacker proxy.
+
+The proxy simulates an attacker who can observe, modify, forge and replay network packets.
+
+The following attack scenarios are implemented:
+
+| Attack | Attacker's Action | Security Mechanism |
+|---|---|---|
+| Passive Eavesdropping | Captures network traffic | AES-256-GCM encryption |
+| Ephemeral Key Substitution | Replaces an exchanged public key | Transcript signature verification |
+| Identity Impersonation | Creates a forged identity certificate | CA certificate verification |
+| Handshake Replay | Resends an old HELLO message | Nonce and timestamp checks |
+| Message Tampering | Modifies encrypted ciphertext | AES-GCM authentication |
+| Header Tampering | Changes message counter | Authenticated associated data |
+| Message Replay | Resends an already received message | Message counter validation |
+| Identity Key Compromise | Attempts to decrypt recorded sessions | Forward secrecy |
+| MITM with Untrusted CA | Establishes forged identities | Certificate verification |
+| MITM with Stolen CA Key | Issues trusted forged certificates | Demonstrates trust-anchor compromise |
+
+### Attack Demonstration: Key Substitution
+
+The attacker replaces an ephemeral X25519 public key during the handshake.
+
+The receiving client verifies the signed handshake transcript.
+
+Because the attacker modified a signed field, signature verification fails and the handshake is rejected.
+
+### Attack Demonstration: Message Tampering
+
+The attacker modifies ciphertext while forwarding a message.
+
+AES-256-GCM authentication verification fails during decryption, and the modified message is discarded.
+
+### Attack Demonstration: Replay Attack
+
+The attacker captures and retransmits a previously delivered message.
+
+The receiver checks the message counter and rejects the repeated message.
+
+### Attack Demonstration: Full Man-in-the-Middle
+
+SecureChat also demonstrates what happens when the Certificate Authority's private signing key is compromised.
+
+Without the trusted CA private key, the attacker's forged certificates are rejected.
+
+With the stolen CA private key, the attacker can issue certificates that pass the clients' trust checks, establish two separate sessions, and decrypt or modify messages between Alice and Bob.
+
+This demonstrates why protecting the trust anchor is essential to the security of certificate-based systems.
+
+---
+
+## 🔐 Forward Secrecy Demonstration
+
+SecureChat uses ephemeral X25519 key pairs for each session.
+
+The long-term Ed25519 identity keys are used for authentication, not for session key agreement.
+
+This means that if an attacker steals a user's long-term identity private key later, that key alone cannot reconstruct previously established session secrets.
+
+The project includes `attacker_decrypt.py`, which attempts to decrypt previously captured sessions using a stolen identity key.
+
+It also includes a comparison demonstrating how a design that derives session keys directly from long-term keys can expose previously recorded messages.
+
+**Observed demonstration result:** The recorded sessions remain undecryptable using only the stolen identity key.
+
+Note: Forward secrecy is provided per session, not per message. The project does not implement the Signal Double Ratchet.
+
+---
+
+## 🧰 Technology Stack
+
+| Technology | Usage |
+|---|---|
+| Python | Application development |
+| Cryptography library | Cryptographic primitives |
+| TCP Sockets | Network communication |
+| JSON | Packet serialization |
+| Wireshark | Network traffic analysis |
+| Linux / Windows | Development and testing environments |
+| Git & GitHub | Version control |
+
+---
+
+## 📂 Project Structure
+
+```text
+SecureChat/
+│
+├── ca.py
+├── common.py
+├── client.py
+├── server.py
+├── mitm_proxy.py
+├── attacker_decrypt.py
+│
+├── scripts/
+│   ├── setup.sh
+│   ├── run_server.sh
+│   ├── run_proxy.sh
+│   ├── run_proxy_stolen_ca.sh
+│   ├── run_alice.sh
+│   └── run_bob.sh
+│
+├── requirements.txt
+├── README.md
+├── REPORT.md
+├── COMMANDS.md
+├── info.txt
+├── LICENSE
+└── .gitignore
+```
+
+---
+
+## ⚙️ Installation
+
+### Prerequisites
+
+- Python 3.x
+- pip
+- Git
+- Linux or a compatible terminal environment
+
+### 1. Clone the Repository
 
 ```bash
-# attacker does NOT have the CA key: forged certs are rejected, exactly
-# like the single-shot 'impersonate' attack
-python mitm_proxy.py --listen 6000 --server-port 5000
+git clone https://github.com/chanikya-chakravarthi/Secure-chat.git
 
-# attacker DOES have the CA key (simulating a leak/theft of ca/ca.key):
-python mitm_proxy.py --listen 6000 --server-port 5000 --stolen-ca ca/ca.key
+cd Secure-chat
 ```
 
-Demo flow: start the server and proxy (with `--stolen-ca` for the "it leaked"
-version), start Alice and Bob, then in the proxy type:
-```
-fullmitm alice bob
-```
-*before* either of them runs `/to`. Then have Alice run `/to bob` and chat.
-Watch the proxy window print `alice -> bob: '...'` in plaintext for every
-message, and try `mitmtamper <new text>` to change the next one before it's
-delivered. Both clients still show ✔ secure session and 🔒 verified the
-whole time, with no attack detected — because this is the one case where
-the trust model itself has broken, not the cryptography.
+### 2. Create a Virtual Environment
 
-`stopmitm alice bob` turns it off again.
+```bash
+python -m venv venv
 
-## Setup (once)
+source venv/bin/activate
+```
+
+On Windows PowerShell:
+
+```powershell
+python -m venv venv
+
+.\venv\Scripts\Activate.ps1
+```
+
+### 3. Install Dependencies
 
 ```bash
 pip install -r requirements.txt
-python ca.py init          # creates ca/ca.key + ca/ca.pub
-python ca.py issue alice   # creates certs/alice.key + certs/alice.cert
+```
+
+### 4. Initialize the Certificate Authority
+
+```bash
+python ca.py init
+```
+
+### 5. Generate User Certificates
+
+```bash
+python ca.py issue alice
+
 python ca.py issue bob
 ```
-Or simply: `bash scripts/setup.sh`
 
-## Run the demo (4 terminals, in this order)
-
-```bash
-python server.py --port 5000                               # 1. server
-python mitm_proxy.py --listen 6000 --server-port 5000      # 2. attacker
-python client.py --name alice --port 6000                  # 3. alice
-python client.py --name bob   --port 6000                  # 4. bob
-```
-Or, one command per terminal: `bash scripts/run_server.sh`, `run_proxy.sh`,
-`run_alice.sh`, `run_bob.sh` (use `run_proxy_stolen_ca.sh` instead of
-`run_proxy.sh` for the full-MITM-succeeds demo).
-
-In Alice's window type `/to bob`. You'll see each handshake step with ✔ checks, then
-`SECURE SESSION ...`. Type messages in both windows (Bob types `/to alice` first).
-
-### Demo script
-
-| Step | Attacker window | Client window | Expected |
-|---|---|---|---|
-| 1 | (nothing) | `/to bob`, send messages | Handshake ✔, messages 🔒 verified |
-| 2 | `swapkey` | Alice: `/rekey` | Alice: **HANDSHAKE ATTACK DETECTED**, transcript signature invalid |
-| 3 | `impersonate` | Alice: `/rekey` | Alice: **certificate is NOT signed by the trusted CA** |
-| 4 | `replayhs` | (nothing) | Bob: **HANDSHAKE REPLAY** |
-| 5 | (nothing) | Alice: `/rekey`, send a message | New secure session works |
-| 6 | `tamper` | Alice: send a message | Bob: **TAMPERING DETECTED** |
-| 7 | `replay` | (nothing) | **REPLAY ATTACK DETECTED** |
-| 8 | Close all, then run the next command | | **0 of N messages decrypted** |
+Alternatively, on Linux:
 
 ```bash
-python attacker_decrypt.py --stolen-key certs/bob.key --compare
+bash scripts/setup.sh
 ```
-`--compare` also shows the same attack against a design *without* forward secrecy, where it succeeds.
 
-## Watching it in Wireshark
+---
 
-1. Capture on **loopback**. On Windows that's *Adapter for loopback traffic capture* (Npcap). On Linux it's `lo`.
-2. Filter: `tcp.port == 5000 || tcp.port == 6000`
-3. Right-click a packet → **Follow → TCP Stream**.
-4. What to point out:
-   - `"step": "hello"`, `"cert"`, `"eph"`, `"nonce"`, `"sig"`: the whole handshake is visible, and it's all public.
-   - `"type": "msg"`, `"ct"`: messages are unreadable.
-   - During an attack, port **6000** shows what the client sent and port **5000** shows what the server sent,
-     so you can see the attacker's modification on the wire. For the S→C direction, compare the
-     proxy's `[ATTACK]` log line.
-   - Run two clients with `--insecure` to show the "before" picture: plaintext messages, and
-     `tamper <text>` silently changes them.
+## 🚀 Running the Application
 
-## Commands
+Run each component in a separate terminal.
 
-**Client:** `/to <user>`, `/rekey` (new handshake, new keys), `/users`, `/sessions`, `/fp`, `/quit`
+### Terminal 1 – Start Relay Server
 
-**Proxy:** `swapkey`, `impersonate`, `replayhs`, `tamper [text]`, `counter`, `replay`,
-`fullmitm <A> <B>`, `mitmtamper [text]`, `stopmitm <A> <B>`, `status`, `help`
+```bash
+python server.py --port 5000
+```
 
-## Project files
+### Terminal 2 – Start Attacker Proxy
 
-| File | Purpose |
+```bash
+python mitm_proxy.py --listen 6000 --server-port 5000
+```
+
+### Terminal 3 – Start Alice
+
+```bash
+python client.py --name alice --port 6000
+```
+
+### Terminal 4 – Start Bob
+
+```bash
+python client.py --name bob --port 6000
+```
+
+### Establish Secure Communication
+
+In Alice's terminal:
+
+```text
+/to bob
+```
+
+After successful authentication and key exchange, Alice and Bob can exchange encrypted messages.
+
+### Client Commands
+
+| Command | Description |
 |---|---|
-| `README.md` | This file: setup and demo instructions |
-| `info.txt` | Every algorithm explained in plain language |
-| `COMMANDS.md` | Full reference for every attacker-proxy command |
-| `REPORT.md` | Project report (objectives, design, results, conclusion) |
-| `common.py`, `ca.py`, `server.py`, `client.py`, `mitm_proxy.py`, `attacker_decrypt.py` | Source code |
-| `scripts/` | One-command setup and launch scripts |
-| `requirements.txt` | Python dependencies |
-| `LICENSE` | MIT license |
+| `/to <user>` | Establish a secure session |
+| `/rekey` | Perform a new handshake and generate new session keys |
+| `/users` | Display available users |
+| `/sessions` | Display active sessions |
+| `/fp` | Display fingerprints |
+| `/quit` | Exit the client |
 
+For attacker proxy commands and detailed attack instructions, see [COMMANDS.md](COMMANDS.md).
 
+---
 
-## Limitations 
+## 🧪 Testing with Wireshark
 
-- **Stolen identity key:** it can't decrypt the past (forward secrecy), but it *can* impersonate that user in
-  future handshakes until revoked. Real systems use certificate revocation (CRL/OCSP) or short-lived
-  certificates. Here you'd re-issue with `ca.py issue` and let others know the new fingerprint.
-- **CA private key** (`ca/ca.key`) must stay secret. Whoever has it can issue certificates for anyone.
-  In real life it's kept offline. Clients only need `ca/ca.pub`.
-- **Forward secrecy is per session**, not per message. Signal's Double Ratchet gives a new key per message
-  and also recovers security after a compromise ("post-compromise security"). That would be the next upgrade.
-- Python can't guarantee memory is wiped; the ephemeral keys are dropped and garbage-collected.
-- Handshake replay protection keeps seen nonces in memory plus a 60-second freshness window.
-  A restarted client forgets old nonces, but an old HELLO is stale by then anyway, and a replayer
-  can't complete the handshake because it can't produce the FINISH signature.
+SecureChat can be analyzed using Wireshark to observe the difference between plaintext and encrypted communication.
+
+### Capture Configuration
+
+1. Open Wireshark.
+2. Select the loopback network interface.
+3. Start packet capture.
+4. Run the SecureChat application.
+5. Apply the following display filter:
+
+```text
+tcp.port == 5000 || tcp.port == 6000
+```
+
+### What to Observe
+
+| Network Activity | Expected Observation |
+|---|---|
+| Handshake | Certificates, public keys, nonces and signatures are visible |
+| Message transmission | Encrypted ciphertext is visible |
+| Relay server | No application plaintext |
+| Tampering attempt | Modified ciphertext is rejected |
+| Replay attempt | Previously received message is rejected |
+
+The project also supports an insecure demonstration mode to compare plaintext communication with encrypted communication.
+
+---
+
+## ⚠️ Security Limitations
+
+SecureChat is an educational security project, not a production-ready messaging application.
+
+Current limitations include:
+
+- Certificate revocation is not implemented.
+- Private identity keys and CA private keys are stored as files without password encryption.
+- Handshake nonce tracking is maintained in memory.
+- Forward secrecy is provided per session rather than per message.
+- Python does not guarantee secure erasure of sensitive values from memory.
+- The CA private key is not protected using a Hardware Security Module (HSM).
+
+These limitations are documented to distinguish the current implementation from production-grade secure messaging systems.
+
+---
+
+## 🔮 Future Improvements
+
+Potential enhancements include:
+
+- Certificate revocation using CRL or OCSP.
+- Encrypted private-key storage and stronger key management.
+- Persistent replay protection.
+- Signal-style Double Ratchet implementation.
+- Improved security monitoring and visualization dashboard.
+- Expanded automated security testing.
+- CI/CD integration using GitHub Actions.
+
+---
+
+## 📚 References
+
+1. [RFC 8446 – The Transport Layer Security (TLS) Protocol Version 1.3](https://datatracker.ietf.org/doc/html/rfc8446)
+2. [RFC 5869 – HMAC-based Extract-and-Expand Key Derivation Function](https://datatracker.ietf.org/doc/html/rfc5869)
+3. [Signal – The Double Ratchet Algorithm](https://signal.org/docs/specifications/doubleratchet/)
+4. [NIST SP 800-38D – Galois/Counter Mode (GCM)](https://csrc.nist.gov/pubs/sp/800/38/d/final)
+5. [Cryptography Python Documentation](https://cryptography.io/)
+
+---
+
+## 👨‍💻 Author
+
+**Chanikya Chakravarthi**
+
+Computer Science Engineering Student | Cybersecurity Enthusiast
+
+Interested in applied cryptography, network security, ethical hacking and secure system development.
+
+GitHub: [chanikya-chakravarthi](https://github.com/chanikya-chakravarthi)
+
+---
+
+## 📜 License
+
+This project is licensed under the MIT License. See [LICENSE](LICENSE) for details.
+
+---
+
+**SecureChat – Demonstrating how cryptography, authentication and attack detection work together to protect digital communication.**
